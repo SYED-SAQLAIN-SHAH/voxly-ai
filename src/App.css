@@ -2384,3 +2384,81 @@ nav {
   }
 
 }
+
+/* FIX MOBILE SIDEBAR MENU ITEMS */
+
+@media screen and (max-width: 900px) {
+
+  .app .sidebar.mobile-open {
+    display: flex !important;
+    flex-direction: column !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    align-items: stretch !important;
+  }
+
+  /* Show navigation container */
+
+  .app .sidebar nav {
+    display: flex !important;
+    flex-direction: column !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    width: 100% !important;
+    height: auto !important;
+    gap: 10px;
+    margin-top: 20px;
+    flex-shrink: 0;
+  }
+
+  /* Show all navigation buttons */
+
+  .app .sidebar .nav-item {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    width: 100% !important;
+    min-height: 48px;
+    height: auto !important;
+    padding: 14px 16px !important;
+    font-size: 15px !important;
+    color: #d1d5db !important;
+    text-align: left;
+    white-space: nowrap;
+    background: transparent;
+    border: none;
+    border-radius: 10px;
+    cursor: pointer;
+    box-sizing: border-box;
+  }
+
+  /* Active navigation item */
+
+  .app .sidebar .nav-item.active {
+    background: linear-gradient(
+      135deg,
+      #7c3aed,
+      #9333ea
+    ) !important;
+    color: #ffffff !important;
+  }
+
+  .app .sidebar .nav-item:hover {
+    background: rgba(139, 92, 246, 0.15);
+  }
+
+  /* Show Settings button */
+
+  .app .sidebar .sidebar-bottom {
+    display: block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    width: 100%;
+    margin-top: auto;
+    padding-top: 20px;
+    flex-shrink: 0;
+  }
+
+}
