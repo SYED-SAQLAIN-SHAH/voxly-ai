@@ -1,9 +1,9 @@
 import { useState, useEffect, useRef } from "react";
 import "./App.css";
 
-
 function App() {
   const [page, setPage] = useState("dashboard");
+  const [menuOpen, setMenuOpen] = useState(false);
 
   // Load saved voices
   const [voices, setVoices] = useState(() => {
@@ -28,49 +28,127 @@ function App() {
     setVoices((previous) => [...previous, voice]);
   }
 
+  // Navigate and close mobile menu
+  function navigateTo(newPage) {
+    setPage(newPage);
+    setMenuOpen(false);
+    window.scrollTo(0, 0);
+  }
+
+  // Close menu using Escape key
+  useEffect(() => {
+    function handleEscape(event) {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+      }
+    }
+
+    window.addEventListener("keydown", handleEscape);
+
+    return () => {
+      window.removeEventListener("keydown", handleEscape);
+    };
+  }, []);
+
+  const pageTitles = {
+    dashboard: "Dashboard",
+    clone: "Clone Voice",
+    voices: "My Voices",
+    generate: "Generate Speech",
+    history: "History",
+    settings: "Settings",
+  };
+
   return (
     <div className="app">
 
-      {/* Sidebar */}
-      <aside className="sidebar">
+      {/* Mobile Header */}
+      <header className="mobile-header">
 
-        <div className="logo">
+        <button
+          className="mobile-menu-toggle"
+          onClick={() => setMenuOpen(!menuOpen)}
+          aria-label="Toggle navigation menu"
+          aria-expanded={menuOpen}
+          aria-controls="main-sidebar"
+        >
+          ☰
+        </button>
+
+        <div className="mobile-logo">
           🎙️ <span>Voxly AI</span>
+        </div>
+
+        <span className="mobile-page-title">
+          {pageTitles[page]}
+        </span>
+
+      </header>
+
+      {/* Mobile Menu Overlay */}
+      {menuOpen && (
+        <div
+          className="mobile-overlay"
+          onClick={() => setMenuOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Sidebar */}
+      <aside
+        id="main-sidebar"
+        className={`sidebar ${menuOpen ? "mobile-open" : ""}`}
+      >
+
+        <div className="sidebar-heading">
+
+          <div className="logo">
+            🎙️ <span>Voxly AI</span>
+          </div>
+
+          <button
+            className="mobile-close-btn"
+            onClick={() => setMenuOpen(false)}
+            aria-label="Close navigation menu"
+          >
+            ✕
+          </button>
+
         </div>
 
         <nav>
 
           <button
             className={`nav-item ${page === "dashboard" ? "active" : ""}`}
-            onClick={() => setPage("dashboard")}
+            onClick={() => navigateTo("dashboard")}
           >
             🏠 Dashboard
           </button>
 
           <button
             className={`nav-item ${page === "clone" ? "active" : ""}`}
-            onClick={() => setPage("clone")}
+            onClick={() => navigateTo("clone")}
           >
             🎤 Clone Voice
           </button>
 
           <button
             className={`nav-item ${page === "voices" ? "active" : ""}`}
-            onClick={() => setPage("voices")}
+            onClick={() => navigateTo("voices")}
           >
             👤 My Voices
           </button>
 
           <button
             className={`nav-item ${page === "generate" ? "active" : ""}`}
-            onClick={() => setPage("generate")}
+            onClick={() => navigateTo("generate")}
           >
             ✨ Generate Speech
           </button>
 
           <button
             className={`nav-item ${page === "history" ? "active" : ""}`}
-            onClick={() => setPage("history")}
+            onClick={() => navigateTo("history")}
           >
             📜 History
           </button>
@@ -81,7 +159,7 @@ function App() {
 
           <button
             className={`nav-item ${page === "settings" ? "active" : ""}`}
-            onClick={() => setPage("settings")}
+            onClick={() => navigateTo("settings")}
           >
             ⚙️ Settings
           </button>
@@ -90,24 +168,34 @@ function App() {
 
       </aside>
 
-      {/* Main */}
+      {/* Main Content */}
       <main className="main">
 
+        {/* Mobile Back Button */}
+        {page !== "dashboard" && (
+          <button
+            className="mobile-back-btn"
+            onClick={() => navigateTo("dashboard")}
+          >
+            ← Back to Dashboard
+          </button>
+        )}
+
         {page === "dashboard" && (
-          <Dashboard setPage={setPage} />
+          <Dashboard setPage={navigateTo} />
         )}
 
         {page === "clone" && (
           <CloneVoice
             addVoice={addVoice}
-            setPage={setPage}
+            setPage={navigateTo}
           />
         )}
 
         {page === "voices" && (
           <MyVoices
             voices={voices}
-            setPage={setPage}
+            setPage={navigateTo}
           />
         )}
 
