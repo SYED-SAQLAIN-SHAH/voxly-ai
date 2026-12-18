@@ -448,6 +448,55 @@ function CloneVoice({ addVoice, setPage }) {
   const mountedRef = useRef(true);
   const startedAtRef = useRef(0);
 
+  // AI reading paragraph states
+
+const [scriptLanguage, setScriptLanguage] = useState("English");
+const [paragraph, setParagraph] = useState("");
+const [paragraphLoading, setParagraphLoading] = useState(false);
+const [paragraphError, setParagraphError] = useState("");
+const [wordCount, setWordCount] = useState(0);
+  const paragraphRequest = useRef(null);
+  const apiUrl = (import.meta.env.VITE_API_URL || "http://localhost:5000").replace(/\/+$/, "");
+
+  async function generateParagraph(language = scriptLanguage) {
+    paragraphRequest.current?.abort();
+    const controller = new AbortController();
+    paragraphRequest.current = controller;
+    setParagraphLoading(true);
+    setParagraphError("");
+    setParagraph("");
+    setWordCount(0);
+    try {
+      const response = await fetch(`${apiUrl}/api/generate-paragraph`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ language }),
+        signal: controller.signal
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success || !data.paragraph?.trim()) {
+        throw new Error(data.message || "Paragraph generation failed.");
+      }
+      if (controller.signal.aborted) return;
+      setParagraph(data.paragraph);
+      setWordCount(data.wordCount ?? data.paragraph.trim().split(/\s+/).length);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setParagraphError(err.message === "Failed to fetch"
+        ? "Cannot connect to backend. Check that the server is running."
+        : err.message);
+    } finally {
+      if (!controller.signal.aborted) setParagraphLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (mode !== "record") return;
+    generateParagraph(scriptLanguage);
+    return () => paragraphRequest.current?.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, scriptLanguage]);
+
   // Clean up microphone when leaving the page
 
   useEffect(() => {
@@ -513,7 +562,7 @@ function CloneVoice({ addVoice, setPage }) {
 
   function changeMode(newMode) {
 
-    if (recording || starting || loading) return;
+    if (recording || starting || loading || newMode === mode) return;
 
     setMode(newMode);
     setAudio(null);
@@ -528,7 +577,12 @@ function CloneVoice({ addVoice, setPage }) {
 
     setError("");
 
-    if (recording || starting || loading) return;
+    if (recording || starting || loading || paragraphLoading) return;
+
+    if (!paragraph) {
+      setError("Please generate a reading passage first.");
+      return;
+    }
 
     if (!name.trim()) {
       setError("Please enter the person's name first.");
@@ -847,7 +901,7 @@ function CloneVoice({ addVoice, setPage }) {
       formData.append("consent", String(consent));
 
       const response = await fetch(
-        "http://localhost:5000/api/clone-voice",
+        `${apiUrl}/api/clone-voice`,
         {
           method: "POST",
           body: formData
@@ -1044,6 +1098,48 @@ function CloneVoice({ addVoice, setPage }) {
 
         {mode === "record" && (
 
+          <>
+          <div className="ai-script-card">
+            <div className="ai-script-header">
+              <span className="ai-script-badge">✨ AI GENERATED</span>
+              <h3>Voice Training Script</h3>
+              <p>Read the passage below in your natural voice.</p>
+            </div>
+            <div className="script-options">
+              <div className="script-language">
+                <label htmlFor="script-language">Reading Language</label>
+                <select id="script-language" value={scriptLanguage}
+                  disabled={recording || starting || loading || paragraphLoading || !!audio}
+                  onChange={(e) => setScriptLanguage(e.target.value)}>
+                  {["English", "Urdu", "Hindi", "Pashto", "Punjabi", "German", "Arabic", "Spanish", "French"].map(language => (
+                    <option key={language} value={language}>{language}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="script-duration">⏱ 1–2 Minutes</div>
+            </div>
+            {paragraphLoading ? (
+              <div className="script-loading" role="status">
+                <div className="clone-spinner"></div>
+                <p>AI is preparing your reading passage...</p>
+              </div>
+            ) : paragraphError ? (
+              <div className="clone-error" role="alert">{paragraphError}</div>
+            ) : (
+              <div className="script-reading-box">
+                <div className="script-reading-header">
+                  <span>READ ALOUD</span><span>{wordCount} words</span>
+                </div>
+                <div className="script-paragraph" dir="auto">{paragraph || "Generate a reading passage to begin."}</div>
+              </div>
+            )}
+            <button type="button" className="regenerate-script-btn"
+              disabled={paragraphLoading || recording || starting || loading || !!audio}
+              onClick={() => generateParagraph()}>
+              {paragraphLoading ? "⏳ Generating..." : "🔄 Generate New Paragraph"}
+            </button>
+            <div className="script-tip">💡 Speak clearly, take natural pauses and maintain a consistent distance from your microphone.</div>
+          </div>
           <div className="microphone-card">
 
             <div
@@ -1126,7 +1222,7 @@ function CloneVoice({ addVoice, setPage }) {
                   type="button"
                   className="start-record-btn"
                   onClick={startRecording}
-                  disabled={loading || starting}
+                  disabled={loading || starting || paragraphLoading || !paragraph}
                 >
 
                   {starting
@@ -1182,6 +1278,7 @@ function CloneVoice({ addVoice, setPage }) {
             </p>
 
           </div>
+          </>
 
         )}
 
@@ -1306,6 +1403,7 @@ function CloneVoice({ addVoice, setPage }) {
   );
 
 }
+
 
 
 /* =========================
