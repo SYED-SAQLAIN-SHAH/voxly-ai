@@ -1,3 +1,4 @@
+import { apiFetch } from "./api";
 import { useState, useEffect, useRef } from "react";
 import "./App.css";
 
@@ -467,28 +468,48 @@ const [wordCount, setWordCount] = useState(0);
     setParagraph("");
     setWordCount(0);
     try {
-      const response = await fetch(`${apiUrl}/api/generate-paragraph`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ language }),
-        signal: controller.signal
-      });
-      const data = await response.json();
-      if (!response.ok || !data.success || !data.paragraph?.trim()) {
-        throw new Error(data.message || "Paragraph generation failed.");
-      }
-      if (controller.signal.aborted) return;
-      setParagraph(data.paragraph);
-      setWordCount(data.wordCount ?? data.paragraph.trim().split(/\s+/).length);
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      setParagraphError(err.message === "Failed to fetch"
-        ? "Cannot connect to backend. Check that the server is running."
-        : err.message);
-    } finally {
-      if (!controller.signal.aborted) setParagraphLoading(false);
-    }
+      const response = await apiFetch("/api/generate-paragraph", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ language }),
+  signal: controller.signal
+});
+
+const data = await response.json();
+
+if (!response.ok || !data.success || !data.paragraph?.trim()) {
+  throw new Error(
+    data.message || "Paragraph generation failed."
+  );
+}
+
+if (controller.signal.aborted) return;
+
+setParagraph(data.paragraph);
+
+setWordCount(
+  data.wordCount ??
+  data.paragraph.trim().split(/\s+/).length
+);
+
+} catch (err) {
+
+  if (controller.signal.aborted) return;
+
+  setParagraphError(
+    err.message === "Failed to fetch"
+      ? "Cannot connect to backend. Check that the server is running."
+      : err.message
+  );
+
+} finally {
+
+  if (!controller.signal.aborted) {
+    setParagraphLoading(false);
   }
+
+}
+}
 
   useEffect(() => {
     if (mode !== "record") return;
