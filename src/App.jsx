@@ -921,8 +921,8 @@ setWordCount(
       formData.append("audio", audio);
       formData.append("consent", String(consent));
 
-      const response = await fetch(
-        `${apiUrl}/api/clone-voice`,
+      const response = await apiFetch(
+        "/api/clone-voice",
         {
           method: "POST",
           body: formData
