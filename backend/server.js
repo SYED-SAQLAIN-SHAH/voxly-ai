@@ -1,3 +1,163 @@
+const express = require("express");
+const cors = require("cors");
+const multer = require("multer");
+const FormData = require("form-data");
+const axios = require("axios");
+const { randomUUID } = require("crypto");
+const OpenAI = require("openai");
+
+require("dotenv").config();
+const supabase = require("./supabase");
+
+const app = express();
+const PORT = process.env.PORT || 5000;
+const ON_VERCEL = Boolean(process.env.VERCEL);
+const PUBLIC_ACCESS = process.env.PUBLIC_ACCESS === "true";
+const SAMPLE_TEXT = "Hello! This is a sample of my AI-generated voice. Welcome to Voxly AI.";
+const MAX_AUDIO = 4_000_000;
+const allowedUsers = new Set(
+  (process.env.ALLOWED_USER_IDS || "")
+    .split(",").map(s => s.trim()).filter(Boolean)
+);
+const openai = process.env.OPENAI_API_KEY
+  ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 45000, maxRetries: 0 })
+  : null;
+
+const languages = ["English", "Urdu", "Hindi", "Pashto", "Punjabi",
+  "German", "Arabic", "Spanish", "French"];
+const formats = {
+  "audio/mpeg": "mp3", "audio/mp3": "mp3",
+  "audio/wav": "wav", "audio/x-wav": "wav",
+  "audio/mp4": "m4a", "audio/x-m4a": "m4a",
+  "audio/webm": "webm", "audio/ogg": "ogg",
+  "audio/aac": "aac", "audio/flac": "flac"
+};
+
+app.use(cors({
+  origin: ["http://localhost:5173",
+    process.env.FRONTEND_URL?.replace(/\/$/, "")].filter(Boolean)
+}));
+app.use(express.json({ limit: "64kb" }));
+app.use("/api", (req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_AUDIO, files: 1, fields: 8, fieldSize: 16000 }
+});
+
+function fail(status, message) {
+  return Object.assign(new Error(message), { publicStatus: status });
+}
+
+function unwrap(result) {
+  if (result.error) throw result.error;
+  return result.data;
+}
+
+// Wrap every async route so unexpected errors reach the error handler.
+const route = fn => (req, res, next) =>
+  Promise.resolve(fn(req, res, next)).catch(next);
+
+const authenticate = route(async (req, res, next) => {
+  const token = req.get("Authorization")?.match(/^Bearer (\S+)$/i)?.[1];
+  if (!token) throw fail(401, "Missing secure session.");
+  const { data, error } = await supabase.auth.getUser(token);
+  if (error || !data.user) throw fail(401, "Invalid or expired session.");
+  req.user = data.user;
+  next();
+});
+
+function allowTester(req, res, next) {
+  // Authentication is still required before public access.
+  if (PUBLIC_ACCESS) return next();
+  if (ON_VERCEL && allowedUsers.size === 0) {
+    return next(fail(503, "Online access has not been configured."));
+  }
+  if (allowedUsers.size && !allowedUsers.has(req.user.id)) {
+    return next(fail(403, "This browser has not been approved."));
+  }
+  next();
+}
+
+async function reserve(userId, operation, units = 1) {
+  const allowed = unwrap(await supabase.rpc(
+    PUBLIC_ACCESS ? "voxly_reserve_public_usage" : "voxly_reserve_usage",
+    {
+      p_user: userId,
+      p_operation: operation,
+      ...(PUBLIC_ACCESS ? { p_units: units } : {})
+    }
+  ));
+  if (allowed !== true) throw fail(429, PUBLIC_ACCESS
+    ? "Your personal or shared site usage limit has been reached. Please try again later."
+    : "Daily usage limit reached.");
+}
+
+async function storeAudio(bucket, filePath, buffer, contentType) {
+  unwrap(await supabase.storage.from(bucket).upload(filePath, buffer, {
+    contentType, upsert: false
+  }));
+}
+
+async function signAudio(bucket, filePath, filename) {
+  if (!filePath) return null;
+  const options = filename ? { download: filename } : {};
+  const data = unwrap(await supabase.storage.from(bucket)
+    .createSignedUrl(filePath, 900, options));
+  return data.signedUrl;
+}
+
+async function removeAudio(bucket, filePath) {
+  if (filePath) unwrap(await supabase.storage.from(bucket).remove([filePath]));
+}
+
+function safeName(value) {
+  return String(value).replace(/[^\p{L}\p{N}._-]+/gu, "-").slice(0, 80) || "voice";
+}
+
+async function speak(voiceId, text, stability = 0.5, similarity = 0.75, speed = 1) {
+  if (!process.env.ELEVENLABS_API_KEY) throw fail(503, "ElevenLabs is not configured.");
+  const response = await axios.post(
+    `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`,
+    {
+      text,
+      model_id: "eleven_multilingual_v2",
+      voice_settings: { stability, similarity_boost: similarity, speed }
+    },
+    {
+      headers: { "xi-api-key": process.env.ELEVENLABS_API_KEY,
+        "Content-Type": "application/json", Accept: "audio/mpeg" },
+      params: { output_format: "mp3_44100_128" },
+      responseType: "arraybuffer", timeout: 75000
+    }
+  );
+  return Buffer.from(response.data);
+}
+
+app.get("/", (req, res) => res.send("Voxly AI Backend is Running!"));
+app.get("/api/health", (req, res) =>
+  res.json({ success: true, message: "Backend connected successfully" }));
+
+// Local-only diagnostic endpoints (never publish account voice lists).
+if (!ON_VERCEL) {
+  app.get("/api/test-supabase", route(async (req, res) => {
+    unwrap(await supabase.from("voices").select("id").limit(1));
+    for (const bucket of ["original-voices", "cloned-voices", "generated-audio"]) {
+      const info = unwrap(await supabase.storage.getBucket(bucket));
+      if (info.public) throw fail(500, `Make ${bucket} private.`);
+    }
+    res.json({ success: true, database: "Connected", storage: "Connected" });
+  }));
+  app.get("/api/test-elevenlabs", route(async (req, res) => {
+    const response = await axios.get("https://api.elevenlabs.io/v2/voices", {
+      headers: { "xi-api-key": process.env.ELEVENLABS_API_KEY },
+      params: { page_size: 10 }, timeout: 15000
+    });
+    res.json({ success: true, voices: response.data.voices.map(v => ({
+      name: v.name, voiceId: v.voice_id
     })) });
   }));
 }
@@ -190,3 +350,60 @@ app.get("/api/history", route(async (req, res) => {
     return historyView(row, url, download);
   }));
   res.json({ success: true, history });
+}));
+
+app.delete("/api/history/:id", route(async (req, res) => {
+  const row = unwrap(await supabase.from("audio_history").select("id,audio_path")
+    .eq("id", req.params.id).eq("user_id", req.user.id).maybeSingle());
+  if (!row) throw fail(404, "Recording not found.");
+  await removeAudio("generated-audio", row.audio_path);
+  unwrap(await supabase.from("audio_history").delete()
+    .eq("id", row.id).eq("user_id", req.user.id));
+  res.json({ success: true, message: "Audio deleted successfully." });
+}));
+
+app.post("/api/generate-paragraph", route(async (req, res) => {
+  const { language = "English" } = req.body;
+  if (!languages.includes(language)) throw fail(400, "Unsupported language.");
+  if (!openai) throw fail(503, "OpenAI is not configured.");
+  await reserve(req.user.id, "paragraph");
+  const topics = ["Mountain journey", "Everyday happiness", "Technology and the future",
+    "Exploring a city", "Childhood memories", "Nature", "Dreams", "Friendship",
+    "Learning something new", "An unexpected discovery", "A peaceful morning"];
+  const topic = topics[Math.floor(Math.random() * topics.length)];
+  const response = await openai.responses.create({
+    model: "gpt-4.1-mini",
+    input: `Write a fresh, neutral reading passage in ${language} about ${topic}.
+Use around 180–230 words adjusted for the language, suitable for 1–2 minutes.
+Use its natural script, varied sounds, questions, statements and natural pauses.
+Return only the passage, without headings or personal information.`,
+    max_output_tokens: 1800, store: false
+  });
+  const paragraph = response.output_text?.trim();
+  if (!paragraph) throw fail(502, "No passage generated. Try again.");
+  res.json({ success: true, paragraph, language, topic,
+    wordCount: paragraph.split(/\s+/).length });
+}));
+
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  if (err instanceof multer.MulterError) {
+    return res.status(err.code === "LIMIT_FILE_SIZE" ? 413 : 400).json({
+      success: false, message: "Upload must be one audio file of at most 4 MB."
+    });
+  }
+  if (err.publicStatus) return res.status(err.publicStatus).json({
+    success: false, message: err.message
+  });
+  console.error("Voxly API error:", err.code || err.name || "Error",
+    err.response?.status || err.status || "");
+  res.status(500).json({ success: false,
+    message: ON_VERCEL ? "Request failed. Check the backend logs." :
+      (err.response?.status || err.status ? "Provider request failed. Check backend logs." :
+      err.message || "Request failed.") });
+});
+
+module.exports = app;
+if (!ON_VERCEL && require.main === module) {
+  app.listen(PORT, "127.0.0.1", () => console.log(`Voxly AI Backend running on port ${PORT}`));
+}
