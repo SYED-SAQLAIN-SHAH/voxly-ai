@@ -1574,33 +1574,26 @@ function MyVoices({ voices = [], setPage }) {
 ========================= */
 
 
-
+// Replace only the existing GenerateSpeech function in App.jsx.
+// Keep import { apiFetch } from "./api"; and the existing useState import.
 function GenerateSpeech({ voices = [] }) {
+  const MAX_CHARACTERS = 1000;
 
   const [selectedVoice, setSelectedVoice] = useState("");
   const [text, setText] = useState("");
-
   const [stability, setStability] = useState(50);
   const [similarity, setSimilarity] = useState(75);
   const [speed, setSpeed] = useState(100);
 
   const [loading, setLoading] = useState(false);
   const [audioUrl, setAudioUrl] = useState("");
+  const [downloadUrl, setDownloadUrl] = useState("");
   const [audioName, setAudioName] = useState("");
+  const [audioFileName, setAudioFileName] = useState("");
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    return () => {
-      if (audioUrl) {
-        URL.revokeObjectURL(audioUrl);
-      }
-    };
-  }, [audioUrl]);
-
   async function handleGenerate() {
-
     setError("");
-
     if (loading) return;
 
     if (!selectedVoice) {
@@ -1613,358 +1606,233 @@ function GenerateSpeech({ voices = [] }) {
       return;
     }
 
+    if (text.length > MAX_CHARACTERS) {
+      setError("Please enter no more than 1000 characters.");
+      return;
+    }
+
     const voice = voices.find(
       (v) => String(v.id) === selectedVoice
     );
 
     if (!voice || !voice.voiceId) {
-      setError(
-        "This is a demo voice. Please clone a real voice first."
-      );
+      setError("Please select a real cloned voice.");
       return;
     }
 
     if (voice.requiresVerification) {
-      setError(
-        "Please complete voice verification in ElevenLabs first."
-      );
+      setError("Please complete voice verification in ElevenLabs first.");
       return;
     }
 
     setLoading(true);
     setAudioUrl("");
+    setDownloadUrl("");
+    setAudioName("");
+    setAudioFileName("");
 
     try {
-
-      const response = await fetch(
-        "http://localhost:5000/api/generate-speech",
-        {
-          method: "POST",
-
-          headers: {
-            "Content-Type": "application/json"
-          },
-
-          body: JSON.stringify({
-
+      const response = await apiFetch("/api/generate-speech", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
           voiceId: voice.voiceId,
+          text: text.trim(),
+          stability: stability / 100,
+          similarity: similarity / 100,
+          speed: speed / 100
+        })
+      });
 
-          voiceName: voice.name,
+      const data = await response.json().catch(() => null);
 
-          text: text,
-
-            stability: stability / 100,
-
-            similarity: similarity / 100,
-
-            speed: speed / 100
-
-          })
-        }
-      );
-
-      if (!response.ok) {
-
-        const data = await response.json();
-
+      if (!response.ok || !data?.success) {
         throw new Error(
-          data.message || "Speech generation failed."
+          data?.message || `Speech generation failed (${response.status}).`
         );
-
       }
 
-      const audioBlob = await response.blob();
-
-      if (!audioBlob.type.startsWith("audio/")) {
-        throw new Error("Invalid audio response.");
+      if (typeof data.audioUrl !== "string" || !data.audioUrl ||
+          typeof data.downloadUrl !== "string" || !data.downloadUrl) {
+        throw new Error("Generated audio URLs are missing.");
       }
 
-      const url = URL.createObjectURL(audioBlob);
-
-      setAudioUrl(url);
-      setAudioName(voice.name);
-
+      setAudioUrl(data.audioUrl);
+      setDownloadUrl(data.downloadUrl);
+      setAudioName(data.voiceName || voice.name);
+      setAudioFileName(data.fileName || `voxly-${voice.name}.mp3`);
     } catch (err) {
-
       setError(
         err.message === "Failed to fetch"
-          ? "Cannot connect to backend. Check port 5000."
+          ? "Cannot connect to backend. Please check the online server."
           : err.message
       );
-
     } finally {
-
       setLoading(false);
-
     }
   }
 
   function handleDownload() {
-
-    if (!audioUrl) return;
+    if (!downloadUrl) return;
 
     const link = document.createElement("a");
-
-    link.href = audioUrl;
-
-    link.download = `voxly-${audioName}.mp3`;
-
+    link.href = downloadUrl;
+    link.download = audioFileName || `voxly-${audioName}.mp3`;
     document.body.appendChild(link);
-
     link.click();
-
     link.remove();
-
   }
 
   return (
-
     <div>
-
       <header className="page-header">
-
-        <span className="badge">
-          AI SPEECH
-        </span>
-
+        <span className="badge">AI SPEECH</span>
         <h1>Generate Speech</h1>
-
         <p>
           Choose a voice and turn your text
           into realistic AI speech.
         </p>
-
       </header>
 
       <div className="generate-layout">
-
         <div className="generate-card">
-
           <div className="form-section">
-
             <label>Select Voice</label>
-
             <select
               value={selectedVoice}
               disabled={loading}
-              onChange={(e) =>
-                setSelectedVoice(e.target.value)
-              }
+              onChange={(e) => setSelectedVoice(e.target.value)}
             >
-
-              <option value="">
-                Choose a voice...
-              </option>
-
+              <option value="">Choose a voice...</option>
               {voices.map((voice) => (
-
                 <option
                   key={voice.id}
-                  value={voice.id}
-                  disabled={
-                    !voice.voiceId ||
-                    voice.requiresVerification
-                  }
+                  value={String(voice.id)}
+                  disabled={!voice.voiceId || voice.requiresVerification}
                 >
-
                   🎙️ {voice.name}
-
                   {!voice.voiceId
                     ? " (Demo)"
                     : voice.requiresVerification
                     ? " (Verification Required)"
                     : ""}
-
                 </option>
-
               ))}
-
             </select>
-
           </div>
 
           <div className="form-section">
-
             <div className="text-label-row">
-
               <label>Your Text</label>
-
-              <span>
-                {text.length} / 5000 characters
-              </span>
-
+              <span>{text.length} / {MAX_CHARACTERS} characters</span>
             </div>
-
             <textarea
               value={text}
               disabled={loading}
-              onChange={(e) =>
-                setText(e.target.value)
-              }
+              onChange={(e) => setText(e.target.value)}
               placeholder="Type something you want your AI voice to say..."
               rows="9"
-              maxLength={5000}
+              maxLength={MAX_CHARACTERS}
               dir="auto"
             />
-
           </div>
 
           <div className="voice-settings">
-
             <h3>Voice Settings</h3>
 
             <div className="setting">
-
               <div className="setting-header">
-
                 <span>Stability</span>
-
                 <span>{stability}%</span>
-
               </div>
-
               <input
                 type="range"
                 min="0"
                 max="100"
                 value={stability}
                 disabled={loading}
-                onChange={(e) =>
-                  setStability(Number(e.target.value))
-                }
+                onChange={(e) => setStability(Number(e.target.value))}
               />
-
             </div>
 
             <div className="setting">
-
               <div className="setting-header">
-
                 <span>Similarity</span>
-
                 <span>{similarity}%</span>
-
               </div>
-
               <input
                 type="range"
                 min="0"
                 max="100"
                 value={similarity}
                 disabled={loading}
-                onChange={(e) =>
-                  setSimilarity(Number(e.target.value))
-                }
+                onChange={(e) => setSimilarity(Number(e.target.value))}
               />
-
             </div>
 
             <div className="setting">
-
               <div className="setting-header">
-
                 <span>Speed</span>
-
                 <span>{speed}%</span>
-
               </div>
-
               <input
                 type="range"
                 min="70"
                 max="120"
                 value={speed}
                 disabled={loading}
-                onChange={(e) =>
-                  setSpeed(Number(e.target.value))
-                }
+                onChange={(e) => setSpeed(Number(e.target.value))}
               />
-
             </div>
-
           </div>
 
           {error && (
-
-            <div className="clone-error">
-              ⚠️ {error}
-            </div>
-
+            <div className="clone-error" role="alert">⚠️ {error}</div>
           )}
 
           {loading && (
-
-            <div className="clone-loading">
-
+            <div className="clone-loading" role="status">
               <div className="clone-spinner"></div>
-
               <div>
-
                 <strong>Generating your speech...</strong>
-
                 <p>Please wait for ElevenLabs.</p>
-
               </div>
-
             </div>
-
           )}
 
           <button
+            type="button"
             className="primary-btn generate-button"
             onClick={handleGenerate}
             disabled={loading}
           >
-
-            {loading
-              ? "⏳ Generating Speech..."
-              : "✨ Generate Speech"}
-
+            {loading ? "⏳ Generating Speech..." : "✨ Generate Speech"}
           </button>
-
         </div>
 
         <div className="preview-card">
-
-          <div className="preview-icon">
-            🔊
-          </div>
-
+          <div className="preview-icon">🔊</div>
           <h3>Audio Preview</h3>
-
           <p>
-
             {audioUrl
               ? "Your AI speech is ready!"
               : "Your generated speech will appear here."}
-
           </p>
 
           {audioUrl ? (
-
             <div className="real-audio-player">
-
               <p>🎙️ {audioName}</p>
-
               <audio
                 key={audioUrl}
                 controls
                 src={audioUrl}
                 style={{ width: "100%" }}
               />
-
             </div>
-
           ) : (
-
             <div className="audio-placeholder">
-
-              <div className="audio-play">
-                ▶
-              </div>
-
+              <div className="audio-play">▶</div>
               <div className="audio-wave">
-
                 <span></span>
                 <span></span>
                 <span></span>
@@ -1973,35 +1841,26 @@ function GenerateSpeech({ voices = [] }) {
                 <span></span>
                 <span></span>
                 <span></span>
-
               </div>
-
-              <div className="audio-time">
-                0:00 / 0:00
-              </div>
-
+              <div className="audio-time">0:00 / 0:00</div>
             </div>
-
           )}
 
           <button
+            type="button"
             className="download-button"
-            disabled={!audioUrl || loading}
+            disabled={!downloadUrl || loading}
             onClick={handleDownload}
           >
-
             ⬇ Download Audio
-
           </button>
-
         </div>
-
       </div>
-
     </div>
-
   );
 }
+
+
 
 /* =========================
    HISTORY
